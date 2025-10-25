@@ -4,6 +4,9 @@ import requests
 import paho.mqtt.publish as publish
 from configparser import ConfigParser
 from datetime import datetime
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 
 PVOUTPUT_URL = 'http://pvoutput.org/service/r2/addstatus.jsp'
 
@@ -37,3 +40,72 @@ class DataLogger:
             "X-Pvoutput-SystemId":  self.config['pvoutput']['system_id']
         })
         print(f"pvoutput {response}")
+
+    def log_email(self, json_data):
+        """Send solar data via email"""
+        try:
+            smtp_server = self.config['email']['smtp_server']
+            smtp_port = self.config['email'].getint('smtp_port')
+            smtp_user = self.config['email']['smtp_user']
+            smtp_password = self.config['email']['smtp_password']
+            recipient = self.config['email']['recipient']
+            subject = self.config['email']['subject']
+
+            # Create message
+            msg = MIMEMultipart()
+            msg['From'] = smtp_user
+            msg['To'] = recipient
+            msg['Subject'] = subject + f" - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+
+            # Format data as HTML table
+            html_body = self._format_data_as_html(json_data)
+            msg.attach(MIMEText(html_body, 'html'))
+
+            # Also attach JSON data
+            json_text = json.dumps(json_data, indent=2)
+            msg.attach(MIMEText(f"\n\nRaw JSON Data:\n{json_text}", 'plain'))
+
+            # Send email
+            with smtplib.SMTP(smtp_server, smtp_port) as server:
+                server.starttls()
+                server.login(smtp_user, smtp_password)
+                server.send_message(msg)
+
+            logging.info(f"Email sent successfully to {recipient}")
+        except Exception as e:
+            logging.error(f"Failed to send email: {e}")
+
+    def _format_data_as_html(self, json_data):
+        """Format JSON data as an HTML table"""
+        html = """
+        <html>
+        <head>
+            <style>
+                table { border-collapse: collapse; width: 100%; font-family: Arial, sans-serif; }
+                th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+                th { background-color: #4CAF50; color: white; }
+                tr:nth-child(even) { background-color: #f2f2f2; }
+                h2 { color: #4CAF50; }
+            </style>
+        </head>
+        <body>
+            <h2>Renogy Solar Data Report</h2>
+            <p><strong>Timestamp:</strong> {timestamp}</p>
+            <table>
+                <tr>
+                    <th>Parameter</th>
+                    <th>Value</th>
+                </tr>
+        """.format(timestamp=datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+
+        # Add rows for each data field
+        for key, value in json_data.items():
+            formatted_key = key.replace('_', ' ').title()
+            html += f"<tr><td>{formatted_key}</td><td>{value}</td></tr>\n"
+
+        html += """
+            </table>
+        </body>
+        </html>
+        """
+        return html
